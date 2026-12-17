@@ -34,6 +34,7 @@ class GradientRegridder:
 
         self.out_dir = f'{self.config.out_dir}{self.config.icesheet}/{self.config.gcm}/{self.config.scenario}/{self.config.method}/{self.grad_dest_var}/v{self.config.version}/'        
         os.makedirs(self.out_dir, exist_ok=True)
+        self.grid = self.config.src_mask
 
         self.FILL_VALUE = netCDF4.default_fillvals['f4']
 
@@ -44,6 +45,10 @@ class GradientRegridder:
             print(f'     Regridding gradient file for {self.grad_dest_var} in 1-year chunks...')
             
             ds_full = xr.open_dataset(f, decode_times=False)
+            if self.config.icesheet=='GrIS':
+                g = xr.open_dataset(self.grid)
+                ds_full['x'] = g.x.values
+                ds_full['y'] = g.y.values
             total_years = eyear - syear + 1
 
             for year in range(syear, eyear+1, 1):
@@ -62,6 +67,7 @@ class GradientRegridder:
                 ds_chunk = ds_chunk[[self.grad_src_var]]
                 
                 ds_out = ds_chunk.interp_like(self.target_grid, method="linear")
+                ds_out = fill_nearest_output(ds_out, self.grad_src_var, self.config.masks_path)
                 ds_out = add_time_noleap_annual(ds_out, year, year) # Start/End are the same
                 ds_out = configure_variables(ds_out, self.grad_src_var, self.grad_dest_var) 
                 
@@ -71,48 +77,5 @@ class GradientRegridder:
                 ds_out = ds_out.fillna(self.FILL_VALUE) 
                 ds_out = update_attributes(ds_out, self.grad_dest_var, self.config.res)
                 
-                save_netdf(ds_out, final_output_path)
+                save_netdf(ds_out, final_output_path, gradients = True)
             
-            # with tempfile.TemporaryDirectory(dir=self.config.scratch_dir) as tmp_dir:
-            #     chunk_files = []
-                
-            #     for chunk_start in range(syear, eyear + 1, 10):
-            #         chunk_end = min(chunk_start + 9, eyear)
-            #         print(f"       Processing chunk: {chunk_start} to {chunk_end}")
-            #         start_idx = chunk_start - syear
-            #         end_idx = (chunk_end - syear) + 1
-            #         ds_chunk = ds_full.isel(time=slice(start_idx, end_idx))
-            #         print('chunk')
-            #         ds_chunk = ds_chunk[[self.grad_src_var]]
-            #         ds_out = ds_chunk.interp_like(self.target_grid, method="linear")
-            #         print('interp')
-            #         ds_out = add_time_noleap_annual(ds_out, chunk_start, chunk_end)
-            #         ds_out = configure_variables(ds_out, self.grad_src_var, self.grad_dest_var) 
-            #         if self.src_units == 'mmwe' and self.dest_units == 'kg m-2 s-1':ds_out = convert_mmwe_flux(ds_out, monthly = False) 
-            #         print('configure')
-            #         ds_out = ds_out.fillna(self.FILL_VALUE) 
-            #         ds_out = update_attributes(ds_out, self.grad_dest_var)
-            #         print('fill')
-                    
-            #         chunk_path = os.path.join(tmp_dir, f"chunk_{chunk_start}.nc")
-            #         print('pre-save')
-            #         save_netdf(ds_out, chunk_path)
-            #         chunk_files.append(chunk_path)
-            #         ds_out.close()
-            #         print('post-save')
-            #         del ds_out
-
-            #     print(f"     Concatenating {len(chunk_files)} chunks into final file...")
-            #     with xr.open_mfdataset(chunk_files, combine='nested', concat_dim='time', decode_times=False) as ds_final:
-            #         save_netdf(ds_final, final_output_path,fix_time = False)
-                
-            # print(f"     Successfully saved: {final_output_path}")
-
-
-
-
-
-
-
-
-

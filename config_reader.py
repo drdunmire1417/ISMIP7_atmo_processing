@@ -73,7 +73,6 @@ def read_config_file():
     grad_varlist_str = config['Gradients']['gradients_var_list']
     grad_var_list = [v.strip() for v in grad_varlist_str.split(', ')]
     
-
     #Boolean cases
     regrid = config.getboolean('Cases', 'regrid', fallback=True)
     gradients = config.getboolean('Cases', 'gradients', fallback=False)
@@ -82,10 +81,7 @@ def read_config_file():
 
     weights_path = f'{weights_dir}{icesheet}_{method}_{res}_weights.nc'
     masks_path = f'{masks_dir}{icesheet}_mask_ISMIP_{res}.nc'
-    if scenario == 'OCX':
-        src_mask = f'{masks_dir}{icesheet}_mask_{method}_OCX.nc'
-    else:
-        src_mask = f'{masks_dir}{icesheet}_mask_{method}.nc'
+    src_mask = f'{masks_dir}{icesheet}_mask_{method}.nc'
 
     #if not normal: var_list = []
     if not gradients: grad_var_list = []

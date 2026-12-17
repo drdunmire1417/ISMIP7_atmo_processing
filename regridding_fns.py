@@ -1,6 +1,7 @@
 import xarray as xr
 import pyproj
 import numpy as np
+import pandas as pd
 import calendar
 import re
 import cftime
@@ -52,12 +53,25 @@ def create_target_grid(icesheet, res):
 def month_bounds(times, units='days since 1850-01-01 00:00:00'):
     starts, ends = [], []
     for t in times:
+        if isinstance(t, np.datetime64):
+            t = pd.Timestamp(t)
         start = cftime.datetime(t.year, t.month, 1, calendar='standard')
         if t.month == 12:
             end = cftime.datetime(t.year + 1, 1, 1, calendar='standard')
         else:
             end = cftime.datetime(t.year, t.month + 1, 1, calendar='standard')
         end = end - timedelta(days=1)
+        starts.append(start)
+        ends.append(end)
+    starts_num = cftime.date2num(starts, units=units, calendar='standard')
+    ends_num   = cftime.date2num(ends,   units=units, calendar='standard')
+    return np.stack([starts_num, ends_num], axis=1)
+
+def year_bounds(times, units='days since 1850-01-01 00:00:00'):
+    starts, ends = [], []
+    for t in times:
+        start = cftime.datetime(t.year, 1, 1, calendar='standard')
+        end = cftime.datetime(t.year, 12, 31, calendar='standard')
         starts.append(start)
         ends.append(end)
     starts_num = cftime.date2num(starts, units=units, calendar='standard')
@@ -145,22 +159,25 @@ def update_attributes(ds, var, res):
     return ds
 
 
-def save_netdf(ds, outpath, fix_time=True):
+
+def save_netdf(ds, outpath, gradients=False):
     time_units = 'days since 1850-01-01 00:00:00'
 
-    if fix_time:
-        day1850 = cftime.datetime(1850, 1, 1)
-        time_int = [(t - day1850).days for t in ds.time.values]
+    day1850 = cftime.datetime(1850, 1, 1)
+    time_int = [(t - day1850).days for t in ds.time.values]
+    if gradients==False:
         time_bnds_data = month_bounds(ds.time.values)  # compute before overwriting time
-        ds['time'] = time_int
-        ds.time.attrs.update({
+    else:
+        time_bnds_data = year_bounds(ds.time.values)  # compute before overwriting time
+    ds['time'] = time_int
+    ds.time.attrs.update({
             'standard_name': 'time',
             'long_name': 'time',
             'axis': 'T',
             'units': time_units,
             'calendar': 'standard',
             'bounds': 'time_bnds',
-        })
+    })
 
     ds['crs'] = np.array(0, dtype='int32')
     ds['crs'].attrs = {
@@ -175,7 +192,8 @@ def save_netdf(ds, outpath, fix_time=True):
     }
 
     for var in ds.data_vars:
-        ds[var].attrs['grid_mapping'] = 'crs'
+        if var != 'crs':
+            ds[var].attrs['grid_mapping'] = 'crs'
 
     vars_to_encode = list(ds.data_vars) + ['x', 'y', 'time']
     encoding_dict = {var: {"zlib": True, "complevel": 5, 'shuffle': True, 'dtype': 'float32', '_FillValue': FILL_VALUE, 'missing_value': FILL_VALUE} for var in vars_to_encode}
@@ -248,20 +266,27 @@ def copy_last_year(dirr, var, last_file, months = True):
         f = glob(f'{dirr}/{var}_*_{year}.nc')[0]
         files.append(f)        
 
-    print(files)   
+    #print(files)   
     ds = xr.open_mfdataset(files, use_cftime=True, chunks={'time': 1})
+    try:
+        ds = ds.drop_vars(['time_bnds'])
+    except:
+        x=0
     if months:
         ds = ds.groupby(ds.time.dt.month).mean().compute()
         ds = ds.rename({'month':'time'})
         ds['time'] = [cftime.datetime(2300, month, 15) for month in range(1, 13)]
     else:
         ds = ds.mean(dim = 'time').compute()
-        ds = ds.drop_vars('time')
         new_time = [cftime.datetime(2300, 12, 31)]
         ds = ds.expand_dims({'time': new_time})
 
     ds.attrs.update({'comment':'Prepared for ISMIP7 by Devon Dunmire using xesmf ddunmire@buffalo.edu/nYear 2300 computed as average of years 2290-2299'})
-    save_netdf(ds, dirr+last_file)
+    #return ds
+    if months:
+        save_netdf(ds, dirr+last_file)
+    else:
+        save_netdf(ds, dirr+last_file, gradients = True)
 
 def apply_src_mask(ds, var, mask_file):
     """
