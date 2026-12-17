@@ -16,14 +16,16 @@ class DataRegridder:
         self.config = config
         self.target_grid = create_target_grid(self.config.icesheet, self.config.res)
 
-        if self.config.src_epsg=='4326': self.periodic = True
+        if self.config.src_epsg == 4326: self.periodic = True
         else: self.periodic = False
         self.regridder_obj = None
 
         self.dest_var = var
-        with open(f'attrs/{self.config.method}.json', 'r') as f:
+        with open(os.path.join(ATTRS_DIR, f'{self.config.method}.json'), 'r') as f:
             j = json.load(f)
             self.dest_units = j[var]['dest_units']
+            if var not in j:
+                raise KeyError(f"ERROR: Variable '{var}' is not defined in attrs/{self.config.method}.json")
             self.src_units = j[var]['src_units']
             self.src_var = j[var]['src_var']
             self.src_folder = j[var]['src_folder']
@@ -69,50 +71,55 @@ class DataRegridder:
 
         return ds_target2          
 
-    def do_regridding(self, ds_src, filename):
+    def output_path_for(self, filename):
+        """Output file path for a given source file name (based on the year in the name)."""
         year = find_year_from_filename(filename)
-        #print(filename)
-
         out_file = f'{self.dest_var}_{self.config.icesheet}_{self.config.gcm}_{self.config.scenario}_{self.config.method}_v{self.config.version}_{year}.nc'
-        output_path = os.path.join(self.out_dir, out_file)
+        return os.path.join(self.out_dir, out_file), year
 
-        if os.path.exists(output_path):
-            print(' ')
-            #print(f'Skipping {output_path}... already exists')
-        else:
-            src_calendar = get_source_calendar(ds_src)
-            ds_src = ds_src[[self.src_var]]
-            ds_src = apply_src_mask(ds_src, self.src_var, self.config.src_mask)
+    def do_regridding(self, ds_src, filename):
+        output_path, year = self.output_path_for(filename)
+        if self.src_var not in ds_src:
+            raise KeyError(f"variable '{self.src_var}' not found in {filename} (check src_var in attrs/{self.config.method}.json)")
+        n_time = ds_src[self.src_var].sizes.get('time', 0)
+        if n_time != 12:
+            raise ValueError(f"{filename} has {n_time} time steps; expected 12 monthly values for one year")
+        src_calendar = get_source_calendar(ds_src)
+        ds_src = ds_src[[self.src_var]]
+        if not self.config.regrid:
+            # regrid = no: data must already be on the ISMIP output grid
+            check_on_target_grid(ds_src, self.target_grid, filename)
+        ds_src = apply_src_mask(ds_src, self.src_var, self.config.src_mask)
 
-            if self.config.regrid:
-                if self.dest_var == 'tas' or self.dest_var == 'ts':
-                    ds_out = ds_src.interp_like(self.target_grid, method="linear")
-                else:
-                    ds_src_bounded = add_coords(ds_src, self.config.src_epsg)
-                    if self.regridder_obj is None:
-                        self.regridder_obj = make_regridder(
-                            ds_src_bounded, self.target_grid,
-                            self.config.regrid_scheme, True,
-                            self.config.weights_path, self.periodic
-                        )
-                    ds_out = masked_conservative_regrid(
-                        self.regridder_obj, ds_src_bounded, self.src_var
-                    )
+        if self.config.regrid:
+            if self.dest_var == 'tas' or self.dest_var == 'ts':
+                ds_out = ds_src.interp_like(self.target_grid, method="linear")
             else:
-                ds_out = ds_src
+                ds_src_bounded = add_coords(ds_src, self.config.src_epsg)
+                if self.regridder_obj is None:
+                    self.regridder_obj = make_regridder(
+                        ds_src_bounded, self.target_grid,
+                        self.config.regrid_scheme, True,
+                        self.config.weights_path, self.periodic
+                    )
+                ds_out = masked_conservative_regrid(
+                    self.regridder_obj, ds_src_bounded, self.src_var
+                )
+        else:
+            ds_out = ds_src
 
 
-            ds_out = fill_nearest_output(ds_out, self.src_var, self.config.masks_path)
-            ds_out = add_time_monthly(ds_out, year)
-            ds_out = configure_variables(ds_out, self.src_var, self.dest_var)
-            if self.src_units == 'mmwe' and self.dest_units == 'kg m-2 s-1':
-                 ds_out = convert_mmwe_flux(ds_out, monthly=True, calendar=src_calendar)
-            if self.dest_var == 'ts':
-                ds_out['ts'] = ds_out['ts'].clip(max=TS_MAX)
-            ds_out = ds_out.fillna(self.FILL_VALUE)
-            ds_out = update_attributes(ds_out, self.dest_var, self.config.res, self.config.global_attrs)
-            ds_out.attrs.update({'title': f'{self.dest_var} regridded onto ISMIP grid'})
-            save_netdf(ds_out, output_path, self.config.icesheet)
+        ds_out = fill_nearest_output(ds_out, self.src_var, self.config.masks_path)
+        ds_out = add_time_monthly(ds_out, year)
+        ds_out = configure_variables(ds_out, self.src_var, self.dest_var)
+        if self.src_units == 'mmwe' and self.dest_units == 'kg m-2 s-1':
+             ds_out = convert_mmwe_flux(ds_out, monthly=True, calendar=src_calendar)
+        if self.dest_var == 'ts':
+            ds_out['ts'] = ds_out['ts'].clip(max=TS_MAX)
+        ds_out = ds_out.fillna(self.FILL_VALUE)
+        ds_out = update_attributes(ds_out, self.dest_var, self.config.res, self.config.global_attrs)
+        ds_out.attrs.update({'title': f'{self.dest_var} regridded onto ISMIP grid'})
+        save_netdf(ds_out, output_path, self.config.icesheet)
 
     def compute_weights(self, source_file):
         if source_file.endswith('.gz'):
@@ -129,31 +136,33 @@ class DataRegridder:
             source_grid = add_coords(ds, self.config.src_epsg)
             regridder = make_regridder(source_grid, self.target_grid, self.config.regrid_scheme, False, self.config.weights_path, self.periodic)
 
-        else: raise ValueError(f'ERROR: File {filepath} must end in  .gz or .nc')
-        
+        else: raise ValueError(f'ERROR: File {source_file} must end in .nc, .nc4 or .gz')
+
         print(f"    Weights saved to {self.config.weights_path}")
 
     def regrid_single_file(self, filepath):
-        if filepath.endswith('.gz'):
-            filename = os.path.basename(filepath).replace('.gz', '')
-            try:    
+        """Process one source file. Returns (status, filename, message) where status is
+        'ok', 'skipped' (complete output already exists) or 'error'. Never raises, so one bad
+        file does not stop the others; the caller reports all errors at the end."""
+        filename = strip_extension(filepath)
+        try:
+            output_path, _ = self.output_path_for(filename)
+            # Check before opening/decompressing anything: reruns of finished years are cheap
+            if is_complete_output(output_path):
+                return ('skipped', filename, '')
+
+            if filepath.endswith('.gz'):
                 with tempfile.NamedTemporaryFile(dir=self.config.scratch_dir, suffix='.nc') as tmp:
                     with gzip.open(filepath, 'rb') as f_in:
                         shutil.copyfileobj(f_in, tmp)
-                    tmp.flush() 
-                    with xr.open_dataset(tmp.name, decode_times = False) as ds_in:
+                    tmp.flush()
+                    with xr.open_dataset(tmp.name, decode_times=False) as ds_in:
                         self.do_regridding(ds_in, filename)
-                return f"Success: {filename}"   
-            except Exception as e:
-                return f"ERROR on {filename}: {str(e)}"
-
-        elif filepath.endswith('.nc') or filepath.endswith('.nc4'):
-            filename = os.path.basename(filepath).replace('.nc', '')
-            try:
-                ds_in = xr.open_dataset(filepath, decode_times = False)
-                self.do_regridding(ds_in, filename)      
-                return f"Success: {filename}"   
-            except Exception as e:
-                return f"ERROR on {filename}: {str(e)}"
-
-        else: raise ValueError(f'ERROR: File {filepath} must end in  .gz or .nc')
+            elif filepath.endswith(('.nc', '.nc4')):
+                with xr.open_dataset(filepath, decode_times=False) as ds_in:
+                    self.do_regridding(ds_in, filename)
+            else:
+                return ('error', filename, 'unsupported file extension (expected .nc, .nc4 or .gz)')
+            return ('ok', filename, '')
+        except Exception as e:
+            return ('error', filename, f'{type(e).__name__}: {e}')

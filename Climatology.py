@@ -60,7 +60,9 @@ class Climatology:
         #ds = ds.drop_vars(['crs', 'time_bnds'])
         path = f'{self.out_dir_clim}{self.dest_var}_{self.icesheet}_{self.gcm}_historical_{self.method}_v{self.version}_1960-1989.nc'
         encoding_dict = make_encoding(ds, ['x', 'y', 'month'])
-        ds.to_netcdf(path,encoding=encoding_dict,unlimited_dims=['month'])
+        tmp_path = path + '.part'
+        ds.to_netcdf(tmp_path, encoding=encoding_dict, unlimited_dims=['month'])
+        os.replace(tmp_path, path)
         print(f'     Climatology saved at {path}')
 
 

@@ -11,6 +11,7 @@ import netCDF4
 import os
 from glob import glob
 from datetime import timedelta
+from config_reader import ATTRS_DIR
 
 FILL_VALUE = netCDF4.default_fillvals['f4']
 
@@ -181,20 +182,64 @@ def convert_mmwe_flux(ds, monthly=True, calendar='standard'):
     return ds / factor
 
 
+# Source file extensions the pipeline can read
+SOURCE_EXTENSIONS = ('.nc', '.nc4', '.nc.gz', '.nc4.gz')
+
+def strip_extension(filename):
+    """Base name without the NetCDF / gzip extension (e.g. 'smb_1995.nc.gz' -> 'smb_1995')."""
+    name = os.path.basename(filename)
+    for ext in sorted(SOURCE_EXTENSIONS, key=len, reverse=True):
+        if name.endswith(ext):
+            return name[:-len(ext)]
+    return name
+
+def list_source_files(folder):
+    """Sorted list of readable source files in `folder`; anything else is reported and skipped."""
+    all_files = sorted(f for f in glob(os.path.join(folder, '*')) if os.path.isfile(f))
+    files = [f for f in all_files if f.endswith(SOURCE_EXTENSIONS)]
+    ignored = [os.path.basename(f) for f in all_files if f not in files]
+    if ignored:
+        print(f'     Ignoring {len(ignored)} non-NetCDF file(s) in {folder}: {ignored[:5]}{" ..." if len(ignored) > 5 else ""}')
+    return files
+
 def find_year_from_filename(filename):
-    pattern = r'(?<!\d)(?:18|19|20|21|22|23)\d{2}(?!\d)'
-    matches = re.findall(pattern, filename)
-    if len(matches) >= 1: 
+    """Year (1800-2399) in a source file name. Uses the last match, ignoring numbers that
+    are part of a resolution such as '2000m' or '2000km'."""
+    pattern = r'(?<!\d)((?:18|19|20|21|22|23)\d{2})(?!\d)(?!k?m(?![A-Za-z]))'
+    matches = re.findall(pattern, strip_extension(filename))
+    if len(matches) >= 1:
         return int(matches[-1])
-    else: 
+    else:
         raise ValueError(f"ERROR: Could not find year from file name: {filename}")
 
 def find_yearrange_from_filename(filename):
-    pattern = r'\b\d{4}-\d{4}\b'
-    print(filename)
-    matches = re.findall(pattern, filename)
-    if len(matches) == 1: return int(matches[0].split('-')[0]),int(matches[0].split('-')[1])
-    else: raise ValueError("ERROR: Could not find yearrange from file name")
+    """(start, end) years from a gradient file name containing e.g. '1950-2014'."""
+    pattern = r'(?<!\d)(\d{4})-(\d{4})(?!\d)'
+    matches = re.findall(pattern, os.path.basename(filename))
+    if len(matches) == 1:
+        return int(matches[0][0]), int(matches[0][1])
+    else:
+        raise ValueError(f"ERROR: Could not find a single year range (YYYY-YYYY) in file name: {filename}")
+
+def is_complete_output(path):
+    """True if `path` exists and is a fully written output file (readable and has time_bnds,
+    which is the last thing written). Partial files from a crashed run return False."""
+    if not os.path.exists(path):
+        return False
+    try:
+        with netCDF4.Dataset(path, 'r') as nc:
+            return 'time_bnds' in nc.variables
+    except Exception:
+        return False
+
+def check_on_target_grid(ds, target_grid, filename):
+    """Used when regrid = no: the source must already be on the ISMIP output grid."""
+    for c in ['x', 'y']:
+        if c not in ds.coords or ds[c].size != target_grid[c].size or \
+                not np.allclose(ds[c].values, target_grid[c].values):
+            raise ValueError(
+                f"ERROR: regrid = no, but {filename} is not on the ISMIP {c}-grid. "
+                f"Set regrid = yes, or provide data already on the target grid.")
 
 def add_time_monthly(ds, year):
     """Set the time axis to the 15th of each month of `year` (standard calendar,
@@ -221,7 +266,7 @@ def update_attributes(ds, var, res=None, global_attrs=None):
     global_attrs: dict of global attributes (e.g. 'source', 'comment');
                   None leaves any existing global attributes unchanged."""
 
-    with open('attrs/var_attributes.json', 'r') as f:
+    with open(os.path.join(ATTRS_DIR, 'var_attributes.json'), 'r') as f:
         attr_map = json.load(f)
 
     if var in attr_map:
@@ -272,10 +317,16 @@ def save_netdf(ds, outpath, icesheet, gradients=False):
     ds = add_crs(ds, icesheet)
     encoding_dict = make_encoding(ds, ['x', 'y', 'time'])
 
-    ds.to_netcdf(outpath, encoding=encoding_dict, unlimited_dims=['time'])
+    # Write to a temporary file first and rename at the end, so a crash never leaves a
+    # half-written file behind that later runs would mistake for finished output.
+    tmp_path = outpath + '.part'
+    ds.to_netcdf(tmp_path, encoding=encoding_dict, unlimited_dims=['time'])
+    append_time_bnds(tmp_path, time_bnds_data, time_units)
+    os.replace(tmp_path, outpath)
 
-    # Append time_bnds using netCDF4 directly
-    with netCDF4.Dataset(outpath, 'a') as nc:
+def append_time_bnds(path, time_bnds_data, time_units='days since 1850-01-01 00:00:00'):
+    """Append a time_bnds variable to an existing NetCDF file using netCDF4 directly."""
+    with netCDF4.Dataset(path, 'a') as nc:
         if 'nv' not in nc.dimensions:
             nc.createDimension('nv', 2)
         tb = nc.createVariable('time_bnds', 'f8', ('time', 'nv'))
@@ -347,10 +398,16 @@ def make_regridder(source, target, method, reuse_weights, weights_path, periodic
 
 def copy_last_year(dirr, var, last_file, icesheet, months = True):
     print(dirr, var)
-    files = []
+    files, missing = [], []
     for year in np.arange(2290,2300):
-        f = glob(f'{dirr}/{var}_*_{year}.nc')[0]
-        files.append(f)        
+        found = glob(f'{dirr}/{var}_*_{year}.nc')
+        if found:
+            files.append(found[0])
+        else:
+            missing.append(int(year))
+    if missing:
+        raise FileNotFoundError(
+            f"ERROR: Cannot build year 2300 for {var}: missing output for years {missing} in {dirr}")
 
     #print(files)   
     ds = xr.open_mfdataset(files, use_cftime=True, chunks={'time': 1})
@@ -383,8 +440,13 @@ def apply_src_mask(ds, var, mask_file):
     left so the conservative regridder can handle them via renormalization.
     """
     if os.path.exists(mask_file):
-        mask = xr.open_dataset(mask_file)
-        ds[var] = ds[var].where(mask.mask.values != 0)
+        with xr.open_dataset(mask_file) as mask:
+            mask_values = mask.mask.values
+        if mask_values.shape != ds[var].shape[-2:]:
+            raise ValueError(
+                f"Source mask {os.path.basename(mask_file)} has shape {mask_values.shape} but the source "
+                f"data has shape {ds[var].shape[-2:]} (y, x); the mask must be on the source grid")
+        ds[var] = ds[var].where(mask_values != 0)
         return ds
     else:
         print("please provide a mask file for the source dataset")

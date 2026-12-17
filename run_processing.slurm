@@ -18,5 +18,5 @@ SCRIPT="/projects/grid/ghub/ISMIP6/devon/ISMIP7_atmo_processing/process_to_ISMIP
 
 # --- Execution ---
 echo "Starting job on $(hostname) at $(date)"
-apptainer exec --bind /vscratch/grp-ghub/devon-temp/,/projects/grid/ghub/ $CONTAINER python -u $SCRIPT
+apptainer exec --bind /projects/academic/sophien/ddunmire/,/projects/grid/ghub/ $CONTAINER python -u $SCRIPT
 echo "Job finished at $(date)"

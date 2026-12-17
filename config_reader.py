@@ -1,6 +1,22 @@
 import configparser
 from dataclasses import dataclass
 import json
+import os
+
+# All relative paths (config.ini, attrs/, weights/, masks/) are resolved against the
+# repository folder, so the pipeline works no matter which directory it is launched from.
+REPO_DIR = os.path.dirname(os.path.abspath(__file__))
+ATTRS_DIR = os.path.join(REPO_DIR, 'attrs')
+DEFAULT_CONFIG = os.path.join(REPO_DIR, 'config.ini')
+
+
+def resolve_dir(path):
+    """Make a directory path absolute (relative paths are taken relative to the
+    repository folder) and make sure it ends with '/' (paths are joined by concatenation)."""
+    path = os.path.expanduser(path.strip())
+    if not os.path.isabs(path):
+        path = os.path.join(REPO_DIR, path)
+    return os.path.join(os.path.normpath(path), '')
 
 # Define the structure and expected types of your config
 @dataclass
@@ -34,13 +50,20 @@ class RegridConfig:
 
     global_attrs: dict
 
-def read_config_file():
+def read_config_file(config_path=None):
+    config_path = os.path.abspath(config_path or DEFAULT_CONFIG)
+    if not os.path.exists(config_path):
+        raise FileNotFoundError(f"ERROR: Config file not found: {config_path}")
     config = configparser.ConfigParser()
-    config.read('./config.ini')
+    config.read(config_path)
+    for section in ['Regridding', 'Source', 'Output', 'Gradients', 'Cases']:
+        if section not in config:
+            raise ValueError(f"ERROR: Config file {config_path} is missing the [{section}] section")
+    print(f'Using config file: {config_path}')
 
     # Regridding information
-    weights_dir = config['Regridding']['weights_dir']
-    masks_dir = config['Regridding']['masks_dir']
+    weights_dir = resolve_dir(config['Regridding']['weights_dir'])
+    masks_dir = resolve_dir(config['Regridding']['masks_dir'])
     regrid_scheme = config['Regridding']['regrid_scheme']
     icesheet = config['Regridding']['icesheet']
     if icesheet == 'GIS': 
@@ -52,11 +75,14 @@ def read_config_file():
     num_workers = config.getint('Regridding', 'num_workers', fallback=1)
     
     # Source information
-    src_dir = config['Source']['src_dir']
+    src_dir = resolve_dir(config['Source']['src_dir'])
     gcm = config['Source']['gcm']
     scenario = config['Source']['scenario']
     method = config['Source']['method'] 
-    with open(f'attrs/{method}.json', 'r') as f:
+    attrs_file = os.path.join(ATTRS_DIR, f'{method}.json')
+    if not os.path.exists(attrs_file):
+        raise FileNotFoundError(f"ERROR: Attribute file for method '{method}' not found: {attrs_file}")
+    with open(attrs_file, 'r') as f:
         j = json.load(f)
         try: 
             src_epsg = int(j['epsg'][icesheet])
@@ -69,8 +95,8 @@ def read_config_file():
             source_attr = method
     
     # Output information
-    scratch_dir = config['Output']['scratch_dir']
-    out_dir = config['Output']['output_dir']
+    scratch_dir = resolve_dir(config['Output']['scratch_dir'])
+    out_dir = resolve_dir(config['Output']['output_dir'])
     version = config.getint('Output', 'version', fallback=1)
     # Global 'comment' attribute: who prepared the files (set in config.ini)
     comment_attr = config.get('Output', 'comment', fallback='Prepared for ISMIP7 using xesmf')
@@ -79,7 +105,7 @@ def read_config_file():
     var_list = [v.strip() for v in varlist_str.split(', ')]
     
     # Gradient information
-    grad_dir = f'{src_dir}/Gradients/'
+    grad_dir = f'{src_dir}Gradients/'
     grad_varlist_str = config['Gradients']['gradients_var_list']
     grad_var_list = [v.strip() for v in grad_varlist_str.split(', ')]
     
@@ -93,7 +119,10 @@ def read_config_file():
     masks_path = f'{masks_dir}{icesheet}_mask_ISMIP_{res}.nc'
     src_mask = f'{masks_dir}{icesheet}_mask_{method}.nc'
 
-    #if not normal: var_list = []
+    # Create the folders the pipeline writes to (masks must already exist - they are inputs)
+    for d in [weights_dir, scratch_dir, out_dir]:
+        os.makedirs(d, exist_ok=True)
+
     if not gradients: grad_var_list = []
     print('Variables to process:', var_list)
     print('Variables to process gradients:', grad_var_list)

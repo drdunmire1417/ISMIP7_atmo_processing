@@ -53,18 +53,13 @@ class Anomalies:
             'calendar': 'standard',
             '_FillValue': None,
         }
-        anomaly.to_netcdf(f'{self.out_dir_anom}{fname}',encoding=encoding_dict,unlimited_dims=['time'])
-
-            # Append time_bnds using netCDF4 directly
-        time_units = 'days since 1850-01-01 00:00:00'
-        with netCDF4.Dataset(f'{self.out_dir_anom}{fname}', 'a') as nc:
-            if 'nv' not in nc.dimensions:
-                nc.createDimension('nv', 2)
-            tb = nc.createVariable('time_bnds', 'f8', ('time', 'nv'))
-            tb[:] = time_bnds_data
-            tb.units = time_units
-            tb.calendar = 'standard'
-            tb.long_name = 'time bounds'
+        # Write to a temporary file and rename when complete (no half-written files on crash)
+        out_path = f'{self.out_dir_anom}{fname}'
+        tmp_path = out_path + '.part'
+        anomaly.to_netcdf(tmp_path, encoding=encoding_dict, unlimited_dims=['time'])
+        append_time_bnds(tmp_path, time_bnds_data)
+        os.replace(tmp_path, out_path)
+        ds.close()
 
        
 
