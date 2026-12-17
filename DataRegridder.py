@@ -28,6 +28,7 @@ class DataRegridder:
             self.src_var = j[var]['src_var']
             self.src_folder = j[var]['src_folder']
 
+        check_units(self.src_units, self.dest_units, var)
         self.out_dir = f'{self.config.out_dir}{self.config.icesheet}/{self.config.gcm}/{self.config.scenario}/{self.config.method}/{self.dest_var}/v{self.config.version}/'        
         os.makedirs(self.out_dir, exist_ok=True)
 
@@ -79,6 +80,7 @@ class DataRegridder:
             print(' ')
             #print(f'Skipping {output_path}... already exists')
         else:
+            src_calendar = get_source_calendar(ds_src)
             ds_src = ds_src[[self.src_var]]
             ds_src = apply_src_mask(ds_src, self.src_var, self.config.src_mask)
 
@@ -101,14 +103,16 @@ class DataRegridder:
 
 
             ds_out = fill_nearest_output(ds_out, self.src_var, self.config.masks_path)
-            ds_out = add_time_noleap(ds_out, year)
+            ds_out = add_time_monthly(ds_out, year)
             ds_out = configure_variables(ds_out, self.src_var, self.dest_var)
             if self.src_units == 'mmwe' and self.dest_units == 'kg m-2 s-1':
-                ds_out = convert_mmwe_flux(ds_out)
+                 ds_out = convert_mmwe_flux(ds_out, monthly=True, calendar=src_calendar)
+            if self.dest_var == 'ts':
+                ds_out['ts'] = ds_out['ts'].clip(max=TS_MAX)
             ds_out = ds_out.fillna(self.FILL_VALUE)
-            ds_out = update_attributes(ds_out, self.dest_var, self.config.res)
+            ds_out = update_attributes(ds_out, self.dest_var, self.config.res, self.config.global_attrs)
             ds_out.attrs.update({'title': f'{self.dest_var} regridded onto ISMIP grid'})
-            save_netdf(ds_out, output_path)
+            save_netdf(ds_out, output_path, self.config.icesheet)
 
     def compute_weights(self, source_file):
         if source_file.endswith('.gz'):
