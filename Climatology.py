@@ -2,7 +2,7 @@ import numpy as np
 import os
 import xarray as xr
 from pathlib import Path
-from regridding_fns import update_attributes
+from regridding_fns import update_attributes, add_crs, make_encoding
 import netCDF4
 import warnings
 warnings.filterwarnings("ignore", category=FutureWarning)
@@ -50,6 +50,7 @@ class Climatology:
         ds = ds.groupby(ds.time.dt.month).mean()
         ds = ds.drop_vars(['time', 'crs'], errors='ignore')
         ds = update_attributes(ds, self.dest_var, self.resolution)
+        ds = add_crs(ds, self.icesheet)
         ds.attrs.update({
             'title': f'{self.dest_var} climatology 1960-1989'
         })
@@ -58,11 +59,7 @@ class Climatology:
     def save_climatology(self, ds):
         #ds = ds.drop_vars(['crs', 'time_bnds'])
         path = f'{self.out_dir_clim}{self.dest_var}_{self.icesheet}_{self.gcm}_historical_{self.method}_v{self.version}_1960-1989.nc'
-        vars_to_encode = list(ds.data_vars) + ['x', 'y', 'month']
-        encoding_dict = {var: {"zlib":True, "complevel":5, 'shuffle':True, 'dtype': 'float32', '_FillValue': FILL_VALUE, 'missing_value': FILL_VALUE} for var in vars_to_encode}
-        for coord in ['x', 'y', 'month']:
-            if coord in ds.coords:
-                encoding_dict[coord] = {'_FillValue': None}
+        encoding_dict = make_encoding(ds, ['x', 'y', 'month'])
         ds.to_netcdf(path,encoding=encoding_dict,unlimited_dims=['month'])
         print(f'     Climatology saved at {path}')
 
