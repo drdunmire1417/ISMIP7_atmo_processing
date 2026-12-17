@@ -39,17 +39,14 @@ class Anomalies:
         y = int(file.replace('.nc', '').split('_')[-1])
         ds = xr.open_dataset(file)
         time_bnds_data = month_bounds(ds.time.values)
-        anomaly = (ds[self.dest_var] - clim[self.dest_var].values).to_dataset()
-        anomaly = anomaly.rename({self.dest_var:self.anom_var})
+        anomaly = (ds[self.dest_var] - clim[self.dest_var].values).to_dataset(name=self.anom_var)
+        anomaly.attrs = dict(ds.attrs)
         anomaly.attrs.update({'title':f'{self.dest_var} anomaly relative to 1960-1989 climatology'})
+        anomaly = update_attributes(anomaly, self.anom_var)
+        anomaly = add_crs(anomaly, self.icesheet)
 
         fname = f'{self.anom_var}_{self.icesheet}_{self.gcm}_{self.scenario}_{self.method}_v{self.version}_{y}.nc'
-        vars_to_encode = list(anomaly.data_vars) + ['x', 'y', 'time']
-        encoding_dict = {var: {"zlib": True, "complevel": 5, 'shuffle': True, 'dtype': 'float32', '_FillValue': self.FILL_VALUE, 'missing_value': self.FILL_VALUE} for var in vars_to_encode}
-        for coord in ['x', 'y', 'time']:
-            if coord in ds.coords:
-                encoding_dict[coord] = {'_FillValue': None}
-
+        encoding_dict = make_encoding(anomaly, ['x', 'y', 'time'])
         encoding_dict['time'] = {
             'dtype': 'float64',
             'units': 'days since 1850-01-01 00:00:00',
