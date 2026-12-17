@@ -1,16 +1,17 @@
-import xarray as xr
-import pyproj
+import json
+import os
+import re
+from datetime import timedelta
+from glob import glob
+
+import cftime
+import netCDF4
 import numpy as np
 import pandas as pd
-import re
-import cftime
-from scipy import ndimage
+import pyproj
+import xarray as xr
 import xesmf as xe
-import json
-import netCDF4
-import os
-from glob import glob
-from datetime import timedelta
+from scipy import ndimage
 from config_reader import ATTRS_DIR
 
 FILL_VALUE = netCDF4.default_fillvals['f4']
@@ -159,10 +160,7 @@ def year_bounds(times, units='days since 1850-01-01 00:00:00'):
     return np.stack([starts_num, ends_num], axis=1)
 
 def configure_variables(ds, old_var, new_var):
-    try: 
-        for var in ['lat','lon','lat_b','lon_b']:
-            ds = ds.drop_vars([var])
-    except: x=1
+    ds = ds.drop_vars(['lat', 'lon', 'lat_b', 'lon_b'], errors='ignore')
     return ds.rename({old_var:new_var})
 
 def convert_mmwe_flux(ds, monthly=True, calendar='standard'):
@@ -411,10 +409,7 @@ def copy_last_year(dirr, var, last_file, icesheet, months = True):
 
     #print(files)   
     ds = xr.open_mfdataset(files, use_cftime=True, chunks={'time': 1})
-    try:
-        ds = ds.drop_vars(['time_bnds'])
-    except:
-        x=0
+    ds = ds.drop_vars(['time_bnds'], errors='ignore')
     if months:
         ds = ds.groupby(ds.time.dt.month).mean().compute()
         ds = ds.rename({'month':'time'})
@@ -454,7 +449,6 @@ def apply_src_mask(ds, var, mask_file):
 
 
 def masked_conservative_regrid(regridder, ds, var):
-
     """
     Conservative regrid that correctly handles NaN/masked source cells via
     renormalization. Avoids artifacts at ice sheet edges by never letting
@@ -463,27 +457,20 @@ def masked_conservative_regrid(regridder, ds, var):
     Approach: regrid (data * valid) and (valid) separately, then divide.
     This is equivalent to xesmf's skipna but works on any version.
     """
-    data = ds[var].values.copy()          # (time, y, x)
-    valid = (~np.isnan(data)).astype(float)
-    data_filled = np.where(np.isnan(data), 0.0, data)
+    da = ds[var]
+    valid = da.notnull()
+    ds_data = ds.copy()
+    ds_data[var] = da.fillna(0.0)
+    ds_valid = ds.copy()
+    ds_valid[var] = valid.astype(float)
 
-    # Build two temporary datasets for the pair of regrid calls
-    ds_data = ds.copy(deep=True)
-    ds_data[var].values[:] = data_filled
+    out_data = regridder(ds_data, keep_attrs=True)
+    out_valid = regridder(ds_valid, keep_attrs=True)
 
-    ds_valid = ds.copy(deep=True)
-    ds_valid[var].values[:] = valid
-
-    ds_out_data = regridder(ds_data, keep_attrs=True)
-    ds_out_valid = regridder(ds_valid, keep_attrs=True)
-
-    weight = ds_out_valid[var].values
+    weight = out_valid[var]
     # Where weight > 0, renormalize; elsewhere leave as NaN
-    result = ds_out_data[var].values / np.where(weight > 0, weight, np.nan)
-
-    ds_out = ds_out_data.copy(deep=True)
-    ds_out[var].values[:] = result
-    return ds_out
+    out_data[var] = out_data[var] / weight.where(weight > 0)
+    return out_data
 
 
 def fill_nearest_output(ds, var, mask_file):
@@ -494,8 +481,12 @@ def fill_nearest_output(ds, var, mask_file):
     that everything outside the buffer is set to NaN.
     """
     if os.path.exists(mask_file):
-        mask_ds = xr.open_dataset(mask_file)
-        output_mask = mask_ds.mask.values  # 1 inside buffer, 0 outside
+        with xr.open_dataset(mask_file) as mask_ds:
+            output_mask = mask_ds.mask.values  # 1 inside buffer, 0 outside
+        if output_mask.shape != ds[var].shape[-2:]:
+            raise ValueError(
+                f"Output mask {os.path.basename(mask_file)} has shape {output_mask.shape} but the ISMIP "
+                f"grid has shape {ds[var].shape[-2:]} (y, x); the mask must be on the ISMIP output grid")
 
         data = ds[var].values.copy()  # (time, y, x)
         for t in range(data.shape[0]):

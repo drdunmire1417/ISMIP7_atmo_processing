@@ -72,7 +72,11 @@ def read_config_file(config_path=None):
         raise ValueError("Ice sheet must be AIS or GrIS")
     if icesheet == 'AIS': res = config.getint('Regridding', 'target_res', fallback=2000)
     elif icesheet == 'GrIS': res = config.getint('Regridding', 'target_res', fallback=1000)
-    num_workers = config.getint('Regridding', 'num_workers', fallback=1)
+    # num_workers: if not set, use the CPUs Slurm gave the job (SLURM_CPUS_PER_TASK), else 1
+    slurm_cpus = os.environ.get('SLURM_CPUS_PER_TASK')
+    num_workers = config.getint('Regridding', 'num_workers', fallback=int(slurm_cpus) if slurm_cpus else 1)
+    if slurm_cpus and num_workers != int(slurm_cpus):
+        print(f'WARNING: num_workers = {num_workers} but Slurm allocated {slurm_cpus} CPUs (--cpus-per-task)')
     
     # Source information
     src_dir = resolve_dir(config['Source']['src_dir'])
@@ -102,12 +106,12 @@ def read_config_file(config_path=None):
     comment_attr = config.get('Output', 'comment', fallback='Prepared for ISMIP7 using xesmf')
     global_attrs = {'source': source_attr, 'comment': comment_attr}
     varlist_str = config.get('Output', 'var_list')
-    var_list = [v.strip() for v in varlist_str.split(', ')]
+    var_list = [v.strip() for v in varlist_str.split(',') if v.strip()]
     
     # Gradient information
     grad_dir = f'{src_dir}Gradients/'
     grad_varlist_str = config['Gradients']['gradients_var_list']
-    grad_var_list = [v.strip() for v in grad_varlist_str.split(', ')]
+    grad_var_list = [v.strip() for v in grad_varlist_str.split(',') if v.strip()]
     
     #Boolean cases
     regrid = config.getboolean('Cases', 'regrid', fallback=True)
@@ -115,7 +119,7 @@ def read_config_file(config_path=None):
     climatology = config.getboolean('Cases', 'climatology', fallback=False)
     anomalies = config.getboolean('Cases', 'anomalies', fallback=False)
 
-    weights_path = f'{weights_dir}{icesheet}_{method}_{res}_weights.nc'
+    weights_path = f'{weights_dir}{icesheet}_{method}_{res}_{regrid_scheme}_weights.nc'
     masks_path = f'{masks_dir}{icesheet}_mask_ISMIP_{res}.nc'
     src_mask = f'{masks_dir}{icesheet}_mask_{method}.nc'
 

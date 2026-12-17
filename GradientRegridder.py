@@ -1,14 +1,14 @@
-import xesmf as xe
-import numpy as np
-import xarray as xr
-import pyproj
-import tempfile
+import json
 import os
-import gzip
-import shutil
-import netCDF4
 from glob import glob
-from regridding_fns import *
+import xarray as xr
+import netCDF4
+from config_reader import ATTRS_DIR
+from regridding_fns import (
+    add_time_annual, check_units, configure_variables, convert_mmwe_flux, create_target_grid,
+    fill_nearest_output, find_yearrange_from_filename, get_source_calendar, is_complete_output,
+    save_netdf, update_attributes,
+)
 
 
 class GradientRegridder:
@@ -54,9 +54,15 @@ class GradientRegridder:
             ds_full = xr.open_dataset(f, decode_times=False)
             src_calendar = get_source_calendar(ds_full)
             if self.config.icesheet=='GrIS':
-                g = xr.open_dataset(self.grid)
-                ds_full['x'] = g.x.values
-                ds_full['y'] = g.y.values
+                # Some GrIS gradient files have broken x/y coordinates (e.g. trailing zeros in y),
+                # so take the coordinates from the source mask, which is on the same grid.
+                with xr.open_dataset(self.grid) as g:
+                    if (g.sizes['x'], g.sizes['y']) != (ds_full.sizes['x'], ds_full.sizes['y']):
+                        raise ValueError(
+                            f"ERROR: source mask {self.grid} (x={g.sizes['x']}, y={g.sizes['y']}) does not match "
+                            f"gradient file {os.path.basename(f)} (x={ds_full.sizes['x']}, y={ds_full.sizes['y']})")
+                    ds_full['x'] = g.x.values
+                    ds_full['y'] = g.y.values
             total_years = eyear - syear + 1
             if ds_full.sizes.get('time', 0) != total_years:
                 raise ValueError(
@@ -89,4 +95,5 @@ class GradientRegridder:
                 ds_out = ds_out.fillna(self.FILL_VALUE) 
                 ds_out = update_attributes(ds_out, self.grad_dest_var, self.config.res, self.config.global_attrs)
                 save_netdf(ds_out, final_output_path, self.config.icesheet, gradients = True)
+            ds_full.close()
             

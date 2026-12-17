@@ -39,23 +39,5 @@
         "src_folder": "ts",
         "grad_file_name": "dtsdz",
         "grad_var_name": "dtsdz"
-    },
-    "dacabfdz": {
-        "dest_units": "kg m-2 s-1",
-        "src_units": "mmwe",
-        "src_var": "dacabfdz",
-        "src_file": "dacabfdz"
-    },
-    "dmrrodz": {
-        "dest_units": "kg m-2 s-1",
-        "src_units": "mmwe",
-        "src_var": "dmrrodz",
-        "src_file": "dmrrodz"
-    },
-    "dtsdz": {
-        "dest_units": "K",
-        "src_units": "K",
-        "src_var": "dtsdz",
-        "src_file": "dtsdz"
     }
 }

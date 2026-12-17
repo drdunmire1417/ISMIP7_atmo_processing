@@ -1,13 +1,17 @@
-import xesmf as xe
-import numpy as np
-import xarray as xr
-import pyproj
-import tempfile
+import json
 import os
 import gzip
 import shutil
+import tempfile
+import xarray as xr
 import netCDF4
-from regridding_fns import *
+from config_reader import ATTRS_DIR
+from regridding_fns import (
+    TS_MAX, add_coords, add_time_monthly, apply_src_mask, check_on_target_grid, check_units,
+    configure_variables, convert_mmwe_flux, create_target_grid, fill_nearest_output,
+    find_year_from_filename, get_source_calendar, is_complete_output, make_regridder,
+    masked_conservative_regrid, save_netdf, strip_extension, update_attributes,
+)
 
 
 class DataRegridder:
@@ -35,41 +39,6 @@ class DataRegridder:
         os.makedirs(self.out_dir, exist_ok=True)
 
         self.FILL_VALUE = netCDF4.default_fillvals['f4']
-
-    def create_target_grid(self):
-        """
-        Creates the target grid for regridding for AIS or GIS
-        """
-        if self.config.icesheet=='AIS':
-            x_coords = np.arange(-3040000, 3040000+self.config.res, self.config.res)
-            y_coords = np.arange(-3040000, 3040000+self.config.res, self.config.res)
-
-            ds_target = xr.Dataset(
-                data_vars=dict(
-                    dummy=(["y", "x"], np.zeros((y_coords.shape[0], x_coords.shape[0]))),
-                ),
-                coords=dict(
-                    x=("x", x_coords),
-                    y=("y", y_coords),
-                ),
-            )
-            ds_target2 =  add_coords(ds_target, 3031)
-        else:
-            x_coords = np.arange(-720000, 960000+self.config.res, self.config.res)
-            y_coords = np.arange(-3450000, -570000+self.config.res, self.config.res)
-
-            ds_target = xr.Dataset(
-                data_vars=dict(
-                    dummy=(["y", "x"], np.zeros((y_coords.shape[0], x_coords.shape[0]))),
-                ),
-                coords=dict(
-                    x=("x", x_coords),
-                    y=("y", y_coords),
-                ),
-            )
-            ds_target2 =  add_coords(ds_target, 3413)
-
-        return ds_target2          
 
     def output_path_for(self, filename):
         """Output file path for a given source file name (based on the year in the name)."""
@@ -129,12 +98,12 @@ class DataRegridder:
                 tmp.flush() 
                 with xr.open_dataset(tmp.name, decode_times = False) as ds:
                     source_grid = add_coords(ds, self.config.src_epsg)
-                    regridder = make_regridder(source_grid, self.target_grid, self.config.regrid_scheme, False, self.config.weights_path, self.periodic)
+                    make_regridder(source_grid, self.target_grid, self.config.regrid_scheme, False, self.config.weights_path, self.periodic)
 
         elif source_file.endswith('.nc') or source_file.endswith('.nc4'):
-            ds =  xr.open_dataset(source_file, decode_times = False)
-            source_grid = add_coords(ds, self.config.src_epsg)
-            regridder = make_regridder(source_grid, self.target_grid, self.config.regrid_scheme, False, self.config.weights_path, self.periodic)
+            with xr.open_dataset(source_file, decode_times = False) as ds:
+                source_grid = add_coords(ds, self.config.src_epsg)
+                make_regridder(source_grid, self.target_grid, self.config.regrid_scheme, False, self.config.weights_path, self.periodic)
 
         else: raise ValueError(f'ERROR: File {source_file} must end in .nc, .nc4 or .gz')
 

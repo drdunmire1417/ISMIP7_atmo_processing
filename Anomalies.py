@@ -1,10 +1,7 @@
-import numpy as np
 import os
 import xarray as xr
 import netCDF4
-from glob import glob
-
-from regridding_fns import *
+from regridding_fns import add_crs, append_time_bnds, make_encoding, month_bounds, update_attributes
 
 class Anomalies:
     def __init__(self, var, icesheet, gcm, method, scenario, version, out_dir):
@@ -28,7 +25,9 @@ class Anomalies:
         file = f'{self.dest_var}_{self.icesheet}_{self.gcm}_historical_{self.method}_v{self.version}_1960-1989.nc'
         path = os.path.join(folder, file)
         if os.path.exists(path):
-            clim = xr.open_dataset(path)
+            # Load into memory and close the file (the climatology is sent to every worker)
+            with xr.open_dataset(path) as ds:
+                clim = ds.load()
             return clim
         else: 
             print('Make sure you run the historical period first (to compute climatology)')

@@ -1,7 +1,6 @@
 import numpy as np
 import os
 import xarray as xr
-from pathlib import Path
 from regridding_fns import update_attributes, add_crs, make_encoding
 import netCDF4
 import warnings

@@ -1,20 +1,18 @@
-name: regrid
+name: ismip7-atmo
 channels:
   - conda-forge
-  - nvidia
-  - bioconda
 dependencies:
-  - cuda
-  - gcc=12.4
   - python=3.11
-  - pip
-  - xesmf
-  - xarray
-  - dask
+  - esmpy>=8.4        # ESMF Python bindings (needed by xesmf; conda-forge only)
+  - xesmf>=0.8
+  - xarray>=2023.6
+  - numpy
   - scipy
+  - dask
   - netcdf4
+  - cftime
   - pandas
-  - ipykernel
   - pyproj
-  - jupyter
-  - matplotlib   
+  # Optional, for looking at the output interactively:
+  # - matplotlib
+  # - jupyter
