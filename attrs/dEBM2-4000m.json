@@ -1,22 +1,22 @@
-
 {
-    "epsg":{
-        "AIS":3031,
-        "GrIS":3413
+    "source": "dEBM2",
+    "epsg": {
+        "AIS": 3031,
+        "GrIS": 3413
     },
     "acabf": {
-      "dest_units": "kg m-2 s-1",
-      "src_units": "kg m-2 s-1",
-      "src_var": "acabf",
-      "src_folder": "acabf", 
-      "grad_file_name": "dacabfdz",
-      "grad_var_name": "dacabfdz"
+        "dest_units": "kg m-2 s-1",
+        "src_units": "kg m-2 s-1",
+        "src_var": "acabf",
+        "src_folder": "acabf",
+        "grad_file_name": "dacabfdz",
+        "grad_var_name": "dacabfdz"
     },
     "mrro": {
         "dest_units": "kg m-2 s-1",
         "src_units": "kg m-2 s-1",
         "src_var": "mrro",
-        "src_folder": "mrro", 
+        "src_folder": "mrro",
         "grad_file_name": "dmrrodz",
         "grad_var_name": "dmrrodz"
     },
@@ -36,7 +36,7 @@
         "dest_units": "K",
         "src_units": "K",
         "src_var": "ts",
-        "src_folder": "ts", 
+        "src_folder": "ts",
         "grad_file_name": "dtsdz",
         "grad_var_name": "dtsdz"
     },
@@ -58,5 +58,4 @@
         "src_var": "dtsdz",
         "src_file": "dtsdz"
     }
-  }
-
+}

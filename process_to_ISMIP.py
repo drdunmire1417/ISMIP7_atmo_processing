@@ -76,7 +76,7 @@ if __name__ == '__main__':
                 out_dir = f'{my_config.out_dir}{my_config.icesheet}/{my_config.gcm}/{my_config.scenario}/{my_config.method}/{var}/v{my_config.version}/'
                 last_file = f'{var}_{my_config.icesheet}_{my_config.gcm}_{my_config.scenario}_{my_config.method}_v{my_config.version}_2300.nc'
                 if not os.path.exists(out_dir+last_file):
-                    copy_last_year(out_dir, var, last_file)
+                    copy_last_year(out_dir, var, last_file, my_config.icesheet)
 
             # 3 Compute climatology if scenario = historical
             if my_config.scenario=='historical' and my_config.climatology:
@@ -112,6 +112,6 @@ if __name__ == '__main__':
 
             if my_config.scenario == 'ssp126' or my_config.scenario == 'ssp534-over' or my_config.scenario == 'ssp585':
                 out_dir = f'{my_config.out_dir}{my_config.icesheet}/{my_config.gcm}/{my_config.scenario}/{my_config.method}/d{var}dz/v{my_config.version}/'
-                last_file = f'{var}_{my_config.icesheet}_{my_config.gcm}_{my_config.scenario}_{my_config.method}_v{my_config.version}_2300.nc'
+                last_file = f'd{var}dz_{my_config.icesheet}_{my_config.gcm}_{my_config.scenario}_{my_config.method}_v{my_config.version}_2300.nc'
                 if not os.path.exists(out_dir+last_file):
-                    copy_last_year(out_dir, f'd{var}dz', last_file, months = False)
+                    copy_last_year(out_dir, f'd{var}dz', last_file, my_config.icesheet, months = False)

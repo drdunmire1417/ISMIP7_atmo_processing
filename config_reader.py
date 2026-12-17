@@ -32,6 +32,8 @@ class RegridConfig:
     climatology: bool
     anomalies: bool
 
+    global_attrs: dict
+
 def read_config_file():
     config = configparser.ConfigParser()
     config.read('./config.ini')
@@ -60,11 +62,19 @@ def read_config_file():
             src_epsg = int(j['epsg'][icesheet])
         except ValueError: 
             raise ValueError('Source epsg not properly defined in attribute file - must be an integer')
+        # Global 'source' attribute: who produced the source dataset (set per method in attrs/<method>.json)
+        source_attr = j.get('source')
+        if not source_attr:
+            print(f"WARNING: no 'source' entry in attrs/{method}.json - using the method name as the source attribute")
+            source_attr = method
     
     # Output information
     scratch_dir = config['Output']['scratch_dir']
     out_dir = config['Output']['output_dir']
     version = config.getint('Output', 'version', fallback=1)
+    # Global 'comment' attribute: who prepared the files (set in config.ini)
+    comment_attr = config.get('Output', 'comment', fallback='Prepared for ISMIP7 using xesmf')
+    global_attrs = {'source': source_attr, 'comment': comment_attr}
     varlist_str = config.get('Output', 'var_list')
     var_list = [v.strip() for v in varlist_str.split(', ')]
     
@@ -116,4 +126,6 @@ def read_config_file():
         regrid=regrid,
         climatology=climatology,
         anomalies=anomalies,
+
+        global_attrs=global_attrs,
     )

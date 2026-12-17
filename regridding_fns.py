@@ -2,7 +2,6 @@ import xarray as xr
 import pyproj
 import numpy as np
 import pandas as pd
-import calendar
 import re
 import cftime
 from scipy import ndimage
@@ -14,6 +13,86 @@ from glob import glob
 from datetime import timedelta
 
 FILL_VALUE = netCDF4.default_fillvals['f4']
+
+# CF grid-mapping attributes for the ISMIP7 output grids (WGS84 polar stereographic)
+CRS_ATTRS = {
+    'GrIS': {  # EPSG:3413, NSIDC Sea Ice Polar Stereographic North
+        'grid_mapping_name': 'polar_stereographic',
+        'straight_vertical_longitude_from_pole': -45.0,
+        'latitude_of_projection_origin': 90.0,
+        'standard_parallel': 70.0,
+        'false_easting': 0.0,
+        'false_northing': 0.0,
+        'semi_major_axis': 6378137.0,
+        'inverse_flattening': 298.257223563,
+        'epsg_code': 'EPSG:3413',
+    },
+    'AIS': {  # EPSG:3031, Antarctic Polar Stereographic
+        'grid_mapping_name': 'polar_stereographic',
+        'straight_vertical_longitude_from_pole': 0.0,
+        'latitude_of_projection_origin': -90.0,
+        'standard_parallel': -71.0,
+        'false_easting': 0.0,
+        'false_northing': 0.0,
+        'semi_major_axis': 6378137.0,
+        'inverse_flattening': 298.257223563,
+        'epsg_code': 'EPSG:3031',
+    },
+}
+
+# Upper bound applied to ts (ice surface temperature cannot exceed the melting point)
+TS_MAX = 273.15
+
+# Unit conversions the pipeline knows how to do: (src_units, dest_units)
+SUPPORTED_CONVERSIONS = {('mmwe', 'kg m-2 s-1')}
+
+
+def add_crs(ds, icesheet):
+    """Add the CF 'crs' grid-mapping variable for the given ice sheet and
+    point every data variable (except time_bnds) at it."""
+    if icesheet not in CRS_ATTRS:
+        raise ValueError(f"ERROR: No CRS defined for icesheet {icesheet}")
+    ds['crs'] = xr.DataArray(np.int32(0), attrs=dict(CRS_ATTRS[icesheet]))
+    for var in ds.data_vars:
+        if var not in ('crs', 'time_bnds'):
+            ds[var].attrs['grid_mapping'] = 'crs'
+    return ds
+
+
+def check_units(src_units, dest_units, var):
+    """Fail early if the source units differ from the destination units and
+    no conversion is implemented for that pair."""
+    if src_units == dest_units:
+        return
+    if (src_units, dest_units) not in SUPPORTED_CONVERSIONS:
+        raise ValueError(
+            f"ERROR: No unit conversion implemented for {var}: '{src_units}' -> '{dest_units}'. "
+            f"Supported conversions: {sorted(SUPPORTED_CONVERSIONS)}"
+        )
+
+
+def get_source_calendar(ds):
+    """Return the calendar of the source time axis (read with decode_times=False).
+    Defaults to 'standard' if the file does not say."""
+    cal = 'standard'
+    if 'time' in ds.variables:
+        cal = ds['time'].attrs.get('calendar', 'standard')
+    cal = str(cal).lower()
+    if cal == 'gregorian':
+        cal = 'standard'
+    return cal
+
+
+def seconds_in_period(year, month=None, calendar='standard'):
+    """Seconds in a given month (or whole year if month is None) for a cftime calendar."""
+    if month is None:
+        start = cftime.datetime(year, 1, 1, calendar=calendar)
+        end = cftime.datetime(year + 1, 1, 1, calendar=calendar)
+    else:
+        start = cftime.datetime(year, month, 1, calendar=calendar)
+        end = (cftime.datetime(year + 1, 1, 1, calendar=calendar) if month == 12
+               else cftime.datetime(year, month + 1, 1, calendar=calendar))
+    return (end - start).total_seconds()
 
 def create_target_grid(icesheet, res):
     """
@@ -85,16 +164,21 @@ def configure_variables(ds, old_var, new_var):
     except: x=1
     return ds.rename({old_var:new_var})
 
-def convert_mmwe_flux(ds, monthly = True):
-    if monthly:
-        #convert from units mm.w.e./month to a flux (kg m-2 s-1)
-        num_seconds = []
-        for d in ds.time.values:
-            days_in_month = calendar.monthrange(d.year, d.month)[1]
-            num_seconds.append(days_in_month * 24 * 60 * 60)
+def convert_mmwe_flux(ds, monthly=True, calendar='standard'):
+    """Convert mm w.e. per month (monthly=True) or per year (monthly=False)
+    to a flux in kg m-2 s-1 (1 mm w.e. = 1 kg m-2).
 
-        return ds / np.array(num_seconds)[:, None, None]
-    else: return ds/(365*24*60*60)
+    The length of each month/year is taken from the *source* calendar, since
+    that is the calendar the accumulated totals were produced on
+    (e.g. a 'noleap' GCM never has a 29-day February)."""
+    num_seconds = []
+    for d in ds.time.values:
+        if monthly:
+            num_seconds.append(seconds_in_period(d.year, d.month, calendar))
+        else:
+            num_seconds.append(seconds_in_period(d.year, None, calendar))
+    factor = xr.DataArray(np.array(num_seconds), dims='time', coords={'time': ds.time})
+    return ds / factor
 
 
 def find_year_from_filename(filename):
@@ -112,29 +196,36 @@ def find_yearrange_from_filename(filename):
     if len(matches) == 1: return int(matches[0].split('-')[0]),int(matches[0].split('-')[1])
     else: raise ValueError("ERROR: Could not find yearrange from file name")
 
-def add_time_noleap(ds, year):
-    # Create a list of cftime objects for the 15th of each month (1 through 12)
-    time_array = [cftime.datetime(year, month, 15) for month in range(1, 13)]
-
+def add_time_monthly(ds, year):
+    """Set the time axis to the 15th of each month of `year` (standard calendar,
+    which is the calendar of all output files)."""
+    time_array = [cftime.datetime(year, month, 15, calendar='standard') for month in range(1, 13)]
     ds['time'] = np.array(time_array, dtype=object)
     return ds
 
-def add_time_noleap_annual(ds, syear, eyear):
-    num_years = len(ds.time)   
+def add_time_annual(ds, syear, eyear):
+    """Set the time axis to 31 December of each year from `syear` (standard calendar)."""
+    num_years = len(ds.time)
     time_array = [
-        cftime.datetime(syear + i, 12, 31) 
+        cftime.datetime(syear + i, 12, 31, calendar='standard')
         for i in range(num_years)
-    ]   
+    ]
     ds['time'] = np.array(time_array, dtype=object)
     return ds
 
-def update_attributes(ds, var, res):
+def update_attributes(ds, var, res=None, global_attrs=None):
+    """Set variable attributes from attrs/var_attributes.json, x/y attributes,
+    and global attributes.
+
+    res: output resolution in m (sets 'spatial_resolution'); None leaves it unchanged.
+    global_attrs: dict of global attributes (e.g. 'source', 'comment');
+                  None leaves any existing global attributes unchanged."""
 
     with open('attrs/var_attributes.json', 'r') as f:
         attr_map = json.load(f)
 
     if var in attr_map:
-        ds[var].attrs = attr_map[var]
+        ds[var].attrs = dict(attr_map[var])
 
     ds.y.attrs = {
         'long_name': 'Cartesian y-coordinate',
@@ -150,17 +241,16 @@ def update_attributes(ds, var, res):
         'axis': 'X'
     }
 
-    ds.attrs.update({
-        'spatial_resolution': f'{res} m',
-        'comment': 'Prepared for ISMIP7 by Devon Dunmire using xesmf ddunmire@buffalo.edu',
-        'source': 'SDBN1 - Brice Noel -  bnoel@uliege.be'
-    })
-    
+    if res is not None:
+        ds.attrs['spatial_resolution'] = f'{res} m'
+    if global_attrs:
+        ds.attrs.update(global_attrs)
+
     return ds
 
 
 
-def save_netdf(ds, outpath, gradients=False):
+def save_netdf(ds, outpath, icesheet, gradients=False):
     time_units = 'days since 1850-01-01 00:00:00'
 
     day1850 = cftime.datetime(1850, 1, 1)
@@ -179,27 +269,8 @@ def save_netdf(ds, outpath, gradients=False):
             'bounds': 'time_bnds',
     })
 
-    ds['crs'] = np.array(0, dtype='int32')
-    ds['crs'].attrs = {
-        'grid_mapping_name': 'polar_stereographic',
-        'straight_vertical_longitude_from_pole': -45.0,
-        'latitude_of_projection_origin': 90.0,
-        'standard_parallel': 70.0,
-        'false_easting': 0.0,
-        'false_northing': 0.0,
-        'semi_major_axis': 6378137.0,
-        'inverse_flattening': 298.257223563
-    }
-
-    for var in ds.data_vars:
-        if var != 'crs':
-            ds[var].attrs['grid_mapping'] = 'crs'
-
-    vars_to_encode = list(ds.data_vars) + ['x', 'y', 'time']
-    encoding_dict = {var: {"zlib": True, "complevel": 5, 'shuffle': True, 'dtype': 'float32', '_FillValue': FILL_VALUE, 'missing_value': FILL_VALUE} for var in vars_to_encode}
-    for coord in ['x', 'y', 'time', 'crs']:
-        if coord in ds.coords:
-            encoding_dict[coord] = {'_FillValue': None}
+    ds = add_crs(ds, icesheet)
+    encoding_dict = make_encoding(ds, ['x', 'y', 'time'])
 
     ds.to_netcdf(outpath, encoding=encoding_dict, unlimited_dims=['time'])
 
@@ -213,7 +284,22 @@ def save_netdf(ds, outpath, gradients=False):
         tb.calendar = 'standard'
         tb.long_name = 'time bounds'
 
-def add_coords(ds, epsg_code): 
+def make_encoding(ds, coords):
+    """Compressed float32 encoding for data variables; no fill value on
+    coordinates; 'crs' kept as a plain int32 scalar."""
+    encoding_dict = {
+        var: {"zlib": True, "complevel": 5, 'shuffle': True, 'dtype': 'float32',
+              '_FillValue': FILL_VALUE, 'missing_value': FILL_VALUE}
+        for var in ds.data_vars if var != 'crs'
+    }
+    for coord in coords:
+        if coord in ds.coords or coord in ds.data_vars:
+            encoding_dict[coord] = {'_FillValue': None}
+    if 'crs' in ds.data_vars:
+        encoding_dict['crs'] = {'dtype': 'int32', '_FillValue': None}
+    return encoding_dict
+
+def add_coords(ds, epsg_code):
     def create_bounds(x,y,dx,dy):
         x_b = np.append(x - dx/2, x[-1] + dx/2)
         y_b = np.append(y - dy/2, y[-1] + dy/2)
@@ -259,7 +345,7 @@ def make_regridder(source, target, method, reuse_weights, weights_path, periodic
         periodic = periodic
     )
 
-def copy_last_year(dirr, var, last_file, months = True):
+def copy_last_year(dirr, var, last_file, icesheet, months = True):
     print(dirr, var)
     files = []
     for year in np.arange(2290,2300):
@@ -281,12 +367,14 @@ def copy_last_year(dirr, var, last_file, months = True):
         new_time = [cftime.datetime(2300, 12, 31)]
         ds = ds.expand_dims({'time': new_time})
 
-    ds.attrs.update({'comment':'Prepared for ISMIP7 by Devon Dunmire using xesmf ddunmire@buffalo.edu/nYear 2300 computed as average of years 2290-2299'})
-    #return ds
+    # Keep the global attributes inherited from the 2290-2299 files and note how 2300 was made
+    note = 'Year 2300 computed as average of years 2290-2299'
+    existing = ds.attrs.get('comment', '')
+    ds.attrs['comment'] = f'{existing}\n{note}' if existing else note
     if months:
-        save_netdf(ds, dirr+last_file)
+        save_netdf(ds, dirr+last_file, icesheet)
     else:
-        save_netdf(ds, dirr+last_file, gradients = True)
+        save_netdf(ds, dirr+last_file, icesheet, gradients = True)
 
 def apply_src_mask(ds, var, mask_file):
     """

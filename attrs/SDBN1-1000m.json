@@ -1,16 +1,16 @@
-
 {
-    "epsg":{
-        "AIS":3031,
-        "GrIS":3413
+    "source": "SDBN1 - Brice Noel - bnoel@uliege.be",
+    "epsg": {
+        "AIS": 3031,
+        "GrIS": 3413
     },
     "acabf": {
-      "dest_units": "kg m-2 s-1",
-      "src_units": "mmwe",
-      "src_var": "smb_rec",
-      "src_folder": "smb_rec",
-      "grad_file_name": "smb_rec_reg",
-      "grad_var_name": "gradient"
+        "dest_units": "kg m-2 s-1",
+        "src_units": "mmwe",
+        "src_var": "smb_rec",
+        "src_folder": "smb_rec",
+        "grad_file_name": "smb_rec_reg",
+        "grad_var_name": "gradient"
     },
     "mrro": {
         "dest_units": "kg m-2 s-1",
@@ -46,7 +46,7 @@
         "grad_file_name": "t2m_reg",
         "grad_var_name": "gradient"
     },
-    "ts":{
+    "ts": {
         "dest_units": "K",
         "src_units": "K",
         "src_var": "tskincorr",
@@ -78,5 +78,4 @@
         "src_var": "gradient",
         "src_file": "t2m_reg"
     }
-  }
-
+}
