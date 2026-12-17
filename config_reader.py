@@ -2,12 +2,30 @@ import configparser
 from dataclasses import dataclass
 import json
 import os
+import re
 
 # All relative paths (config.ini, attrs/, weights/, masks/) are resolved against the
 # repository folder, so the pipeline works no matter which directory it is launched from.
 REPO_DIR = os.path.dirname(os.path.abspath(__file__))
 ATTRS_DIR = os.path.join(REPO_DIR, 'attrs')
 DEFAULT_CONFIG = os.path.join(REPO_DIR, 'config.ini')
+
+
+def find_attrs_file(method):
+    """Attribute file for a method. One file per method is enough: for a method name with a
+    resolution suffix (e.g. 'SDBN1-1000m') attrs/SDBN1-1000m.json is used if it exists,
+    otherwise attrs/SDBN1.json."""
+    candidates = [method]
+    base = re.sub(r'-\d+(?:\.\d+)?k?m$', '', method)
+    if base != method:
+        candidates.append(base)
+    for name in candidates:
+        path = os.path.join(ATTRS_DIR, f'{name}.json')
+        if os.path.exists(path):
+            return path
+    raise FileNotFoundError(
+        f"ERROR: No attribute file for method '{method}'. Looked for: "
+        + ', '.join(f'attrs/{n}.json' for n in candidates))
 
 
 def resolve_dir(path):
@@ -34,6 +52,7 @@ class RegridConfig:
     scenario: str
     method: str
     src_mask: str
+    attrs_file: str
 
     out_dir: str
     scratch_dir: str
@@ -83,9 +102,8 @@ def read_config_file(config_path=None):
     gcm = config['Source']['gcm']
     scenario = config['Source']['scenario']
     method = config['Source']['method'] 
-    attrs_file = os.path.join(ATTRS_DIR, f'{method}.json')
-    if not os.path.exists(attrs_file):
-        raise FileNotFoundError(f"ERROR: Attribute file for method '{method}' not found: {attrs_file}")
+    attrs_file = find_attrs_file(method)
+    print(f'Using attribute file: {attrs_file}')
     with open(attrs_file, 'r') as f:
         j = json.load(f)
         try: 
@@ -95,7 +113,7 @@ def read_config_file(config_path=None):
         # Global 'source' attribute: who produced the source dataset (set per method in attrs/<method>.json)
         source_attr = j.get('source')
         if not source_attr:
-            print(f"WARNING: no 'source' entry in attrs/{method}.json - using the method name as the source attribute")
+            print(f"WARNING: no 'source' entry in {attrs_file} - using the method name as the source attribute")
             source_attr = method
     
     # Output information
@@ -146,6 +164,7 @@ def read_config_file(config_path=None):
         scenario=scenario,
         method=method,
         src_mask = src_mask,
+        attrs_file = attrs_file,
 
         out_dir=out_dir,
         scratch_dir=scratch_dir,

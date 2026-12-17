@@ -11,7 +11,7 @@ import sys
 import json
 from glob import glob
 from concurrent.futures import ProcessPoolExecutor
-from config_reader import read_config_file, ATTRS_DIR
+from config_reader import read_config_file
 from DataRegridder import DataRegridder
 from GradientRegridder import GradientRegridder
 from Climatology import Climatology
@@ -50,10 +50,10 @@ def check_inputs(config):
 def process_variable(my_config, var, failures):
     """Steps 1-4 for one variable. Problems are added to `failures`; returns nothing."""
     print('\nWorking on variable:', var)
-    with open(os.path.join(ATTRS_DIR, f'{my_config.method}.json'), 'r') as f:
+    with open(my_config.attrs_file, 'r') as f:
         j = json.load(f)
     if var not in j:
-        failures.append((var, 'setup', f"'{var}' is not defined in attrs/{my_config.method}.json"))
+        failures.append((var, 'setup', f"'{var}' is not defined in {os.path.basename(my_config.attrs_file)}"))
         return
     src_dir = f"{my_config.src_dir}{j[var]['src_folder']}/"
     print(src_dir)

@@ -1,8 +1,17 @@
-OUTPUT/
-__pycache__/
-log/
+# Personal settings: copy the *.example files and edit the copies
 config.ini
+*.ini
+!config.example.ini
 run_processing.slurm
+
+# Generated data
+OUTPUT/
 masks/
 weights/
+*.part
 
+# Slurm logs (the folder itself is kept so sbatch can write to it)
+log/*
+!log/.gitkeep
+
+__pycache__/

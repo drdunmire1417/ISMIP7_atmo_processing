@@ -5,7 +5,6 @@ import shutil
 import tempfile
 import xarray as xr
 import netCDF4
-from config_reader import ATTRS_DIR
 from regridding_fns import (
     TS_MAX, add_coords, add_time_monthly, apply_src_mask, check_on_target_grid, check_units,
     configure_variables, convert_mmwe_flux, create_target_grid, fill_nearest_output,
@@ -25,11 +24,11 @@ class DataRegridder:
         self.regridder_obj = None
 
         self.dest_var = var
-        with open(os.path.join(ATTRS_DIR, f'{self.config.method}.json'), 'r') as f:
+        with open(self.config.attrs_file, 'r') as f:
             j = json.load(f)
             self.dest_units = j[var]['dest_units']
             if var not in j:
-                raise KeyError(f"ERROR: Variable '{var}' is not defined in attrs/{self.config.method}.json")
+                raise KeyError(f"ERROR: Variable '{var}' is not defined in {os.path.basename(self.config.attrs_file)}")
             self.src_units = j[var]['src_units']
             self.src_var = j[var]['src_var']
             self.src_folder = j[var]['src_folder']
@@ -49,7 +48,7 @@ class DataRegridder:
     def do_regridding(self, ds_src, filename):
         output_path, year = self.output_path_for(filename)
         if self.src_var not in ds_src:
-            raise KeyError(f"variable '{self.src_var}' not found in {filename} (check src_var in attrs/{self.config.method}.json)")
+            raise KeyError(f"variable '{self.src_var}' not found in {filename} (check src_var in {os.path.basename(self.config.attrs_file)})")
         n_time = ds_src[self.src_var].sizes.get('time', 0)
         if n_time != 12:
             raise ValueError(f"{filename} has {n_time} time steps; expected 12 monthly values for one year")

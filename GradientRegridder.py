@@ -3,7 +3,6 @@ import os
 from glob import glob
 import xarray as xr
 import netCDF4
-from config_reader import ATTRS_DIR
 from regridding_fns import (
     add_time_annual, check_units, configure_variables, convert_mmwe_flux, create_target_grid,
     fill_nearest_output, find_yearrange_from_filename, get_source_calendar, is_complete_output,
@@ -22,11 +21,11 @@ class GradientRegridder:
         self.regridder_obj = None
 
         self.grad_dest_var = f'd{var}dz'
-        with open(os.path.join(ATTRS_DIR, f'{self.config.method}.json'), 'r') as f:
+        with open(self.config.attrs_file, 'r') as f:
             j = json.load(f)
             if var not in j or 'grad_file_name' not in j[var] or 'grad_var_name' not in j[var]:
                 raise KeyError(
-                    f"ERROR: No gradient defined for '{var}' in attrs/{self.config.method}.json "
+                    f"ERROR: No gradient defined for '{var}' in {os.path.basename(self.config.attrs_file)} "
                     f"(needs 'grad_file_name' and 'grad_var_name'). Remove it from gradients_var_list.")
             self.dest_units = j[var]['dest_units']
             self.src_units = j[var]['src_units']

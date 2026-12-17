@@ -123,11 +123,15 @@ have **one value per year**: a file named `1950-2014` must have 65 time steps.
 
 ## Attribute file: `attrs/<method>.json`
 
-Each source dataset ("method") needs an attribute file `attrs/<method>.json`. Its name must
-match `method` in the config file. The method name is also used in output folder and file
-names. The existing files include the **source resolution** in the name, e.g. `SDBN1-1000m`
-for the 1 km SDBN1 product. Files for the same method at different resolutions currently have
-identical contents.
+Each source dataset ("method") needs **one** attribute file, e.g. `attrs/SDBN1.json` or
+`attrs/dEBM2.json`, whatever the resolution.
+
+`method` in the config file usually includes the **source resolution**, e.g. `SDBN1-1000m`
+for the 1 km SDBN1 product. The full name is used in output folder and file names and in the
+source mask name. To find the attribute file, the pipeline first looks for
+`attrs/SDBN1-1000m.json`; if it doesn't exist, it drops the resolution suffix (`-1000m`, `-4km`,
+...) and uses `attrs/SDBN1.json`. So one file covers every resolution, and you only need a
+resolution-specific file if a resolution really differs (e.g. different variable names).
 
 ```json
 {
@@ -222,7 +226,7 @@ Relative paths are relative to the repository folder, and lists are comma-separa
 | `[Source]` | `src_dir` | Folder with the variable sub-folders (see [Input data](#input-data)) |
 | | `gcm` | GCM name (used in output names) |
 | | `scenario` | e.g. `historical`, `ssp585` (used in output names) |
-| | `method` | Name of the attribute file `attrs/<method>.json` |
+| | `method` | Method name with source resolution, e.g. `SDBN1-1000m`. Used in output names; selects `attrs/SDBN1-1000m.json` or, if that doesn't exist, `attrs/SDBN1.json` |
 | `[Output]` | `output_dir` | Base output folder |
 | | `scratch_dir` | Temporary folder for decompressing `.gz` input |
 | | `var_list` | ISMIP7 variables to process, e.g. `acabf, mrro, tas` (may be empty) |
