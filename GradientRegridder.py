@@ -27,6 +27,7 @@ class GradientRegridder:
             self.dest_units = j[var]['dest_units']
             self.src_units = j[var]['src_units']
             self.grad_src_var = j[var]['grad_var_name']
+            check_units(self.src_units, self.dest_units, var)
             grad_file = j[var]['grad_file_name']
             if len(glob(f'{self.config.grad_dir}{grad_file}*'))>0:
                 self.grad_files = glob(f'{self.config.grad_dir}{grad_file}*')
@@ -45,6 +46,7 @@ class GradientRegridder:
             print(f'     Regridding gradient file for {self.grad_dest_var} in 1-year chunks...')
             
             ds_full = xr.open_dataset(f, decode_times=False)
+            src_calendar = get_source_calendar(ds_full)
             if self.config.icesheet=='GrIS':
                 g = xr.open_dataset(self.grid)
                 ds_full['x'] = g.x.values
@@ -68,14 +70,13 @@ class GradientRegridder:
                 
                 ds_out = ds_chunk.interp_like(self.target_grid, method="linear")
                 ds_out = fill_nearest_output(ds_out, self.grad_src_var, self.config.masks_path)
-                ds_out = add_time_noleap_annual(ds_out, year, year) # Start/End are the same
+                ds_out = add_time_annual(ds_out, year, year) # Start/End are the same
                 ds_out = configure_variables(ds_out, self.grad_src_var, self.grad_dest_var) 
                 
                 if self.src_units == 'mmwe' and self.dest_units == 'kg m-2 s-1':
-                    ds_out = convert_mmwe_flux(ds_out, monthly=False) 
+                    ds_out = convert_mmwe_flux(ds_out, monthly=False, calendar=src_calendar)
                     
                 ds_out = ds_out.fillna(self.FILL_VALUE) 
-                ds_out = update_attributes(ds_out, self.grad_dest_var, self.config.res)
-                
-                save_netdf(ds_out, final_output_path, gradients = True)
+                ds_out = update_attributes(ds_out, self.grad_dest_var, self.config.res, self.config.global_attrs)
+                save_netdf(ds_out, final_output_path, self.config.icesheet, gradients = True)
             
